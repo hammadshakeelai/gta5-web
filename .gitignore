@@ -7,6 +7,8 @@ __pycache__/
 web-output/
 game-build-*/
 pages-output/
+aws-output/
+cloudflare-assets-output/
 hosting-probe-output/
 .wrangler/
 release-output/
