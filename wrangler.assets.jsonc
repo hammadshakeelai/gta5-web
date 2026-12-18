@@ -1,0 +1,10 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "gta5-assets",
+  "compatibility_date": "2025-01-01",
+  "assets": {
+    "directory": "./cloudflare-assets-output",
+    "not_found_handling": "404-page",
+    "html_handling": "auto-trailing-slash"
+  }
+}

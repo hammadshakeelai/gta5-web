@@ -141,6 +141,42 @@ npx wrangler@4.149.0 pages deploy pages-output --project-name YOUR_PROJECT --bra
 
 Building needs roughly **20 GB additional free disk space** alongside the local installation. The generated game uses HTTPS and COOP/COEP headers for WebGPU and shared-memory workers. Hosted defaults are lower-memory, 720p, and 30 FPS; explicit `low`, `res`, and `fps` URL parameters override them. The support page is at `/__support/`, with download instructions at `/help/`.
 
+### AWS entry page with Cloudflare-hosted game files
+
+The optional split deployment puts only the generated game `index.html` in a private S3 bucket and publishes the remaining build files as a separate Cloudflare static-assets Worker. CloudFront serves the page from S3 and proxies the game's asset paths to that Worker under the **same browser-visible hostname**. This same-origin routing is required for the game's workers and cross-origin isolation; don't change the page to fetch files directly from a different `workers.dev` hostname.
+
+After building `pages-output` as above, create the two deployment directories:
+
+```sh
+python3 build_aws_cloudfront.py
+```
+
+Deploy the assets Worker separately from the existing Cloudflare site, so the existing site is not overwritten:
+
+```sh
+npx wrangler@4.149.0 deploy --config wrangler.assets.jsonc
+```
+
+Use the Worker hostname printed by Wrangler for the `CloudflareAssetsDomain` parameter:
+
+```sh
+aws cloudformation deploy \
+  --template-file hosting/aws-cloudfront.yaml \
+  --stack-name gta5-game \
+  --parameter-overrides CloudflareAssetsDomain=gta5-assets.YOUR-ACCOUNT-SUBDOMAIN.workers.dev
+```
+
+Upload only `aws-output/index.html` to the private S3 bucket named in the stack's `StaticBucketName` output:
+
+```sh
+aws s3 cp aws-output/index.html s3://YOUR-STATIC-BUCKET/index.html \
+  --content-type text/html --cache-control no-cache
+```
+
+The stack's `GameURL` output is the public CloudFront URL to open. Rebuild and redeploy the Cloudflare assets after game changes, then upload the refreshed index page to S3 and invalidate the CloudFront cache for changed game files. The split script requires fresh output directories; choose new output paths for another build or remove only these generated directories before rebuilding.
+
+CloudFront adds the COOP/COEP headers needed by WebGPU/shared-memory workers. All game traffic still passes through CloudFront, even though Cloudflare is its assets origin. AWS and Cloudflare quotas, transfer charges, account status, and rights-holder policies apply; this setup is not guaranteed to remain free. The existing Cloudflare Pages deployment remains unchanged.
+
 No free host can promise permanent availability or a guaranteed month of service. Provider limits, account status, policies, and rights-holder requests still apply. The release downloads and local launcher remain a fallback that does not depend on the public game website being online. A successful upload or network check does not certify gameplay on every GPU, Mac, or Android device.
 
 ## Troubleshooting
