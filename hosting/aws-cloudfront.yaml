@@ -1,0 +1,212 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Serve the game entry page from private S3 and proxy game files to a Cloudflare Worker.
+
+Parameters:
+  CloudflareAssetsDomain:
+    Type: String
+    Description: Hostname of the assets-only Cloudflare Worker, without https:// or a path.
+    AllowedPattern: '^[a-z0-9.-]+$'
+    ConstraintDescription: Enter a hostname such as gta5-assets.account-subdomain.workers.dev.
+
+Resources:
+  StaticSiteBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+
+  StaticSiteOriginAccessControl:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub '${AWS::StackName}-site-bucket'
+        Description: CloudFront access to the private game-entry bucket.
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  HtmlNoCachePolicy:
+    Type: AWS::CloudFront::CachePolicy
+    Properties:
+      CachePolicyConfig:
+        Name: !Sub '${AWS::StackName}-html-no-cache'
+        MinTTL: 0
+        DefaultTTL: 0
+        MaxTTL: 0
+        ParametersInCacheKeyAndForwardedToOrigin:
+          EnableAcceptEncodingGzip: true
+          EnableAcceptEncodingBrotli: true
+          CookiesConfig:
+            CookieBehavior: none
+          HeadersConfig:
+            HeaderBehavior: none
+          QueryStringsConfig:
+            QueryStringBehavior: none
+
+  GameAssetsCachePolicy:
+    Type: AWS::CloudFront::CachePolicy
+    Properties:
+      CachePolicyConfig:
+        Name: !Sub '${AWS::StackName}-game-assets'
+        MinTTL: 0
+        DefaultTTL: 86400
+        MaxTTL: 31536000
+        ParametersInCacheKeyAndForwardedToOrigin:
+          EnableAcceptEncodingGzip: true
+          EnableAcceptEncodingBrotli: true
+          CookiesConfig:
+            CookieBehavior: none
+          HeadersConfig:
+            HeaderBehavior: none
+          QueryStringsConfig:
+            QueryStringBehavior: none
+
+  GameIsolationHeaders:
+    Type: AWS::CloudFront::ResponseHeadersPolicy
+    Properties:
+      ResponseHeadersPolicyConfig:
+        Name: !Sub '${AWS::StackName}-game-isolation'
+        CustomHeadersConfig:
+          Items:
+            - Header: Cross-Origin-Opener-Policy
+              Value: same-origin
+              Override: true
+            - Header: Cross-Origin-Embedder-Policy
+              Value: require-corp
+              Override: true
+            - Header: Cross-Origin-Resource-Policy
+              Value: same-origin
+              Override: true
+
+  Distribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: !Sub '${AWS::StackName}: AWS entry page with Cloudflare game assets'
+        DefaultRootObject: index.html
+        HttpVersion: http2and3
+        IPV6Enabled: true
+        PriceClass: PriceClass_100
+        Origins:
+          - Id: StaticSiteS3
+            DomainName: !GetAtt StaticSiteBucket.RegionalDomainName
+            OriginAccessControlId: !GetAtt StaticSiteOriginAccessControl.Id
+            S3OriginConfig:
+              OriginAccessIdentity: ''
+          - Id: CloudflareAssets
+            DomainName: !Ref CloudflareAssetsDomain
+            CustomOriginConfig:
+              HTTPSPort: 443
+              OriginProtocolPolicy: https-only
+              OriginSSLProtocols:
+                - TLSv1.2
+        DefaultCacheBehavior:
+          TargetOriginId: StaticSiteS3
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods:
+            - GET
+            - HEAD
+          CachedMethods:
+            - GET
+            - HEAD
+          CachePolicyId: !Ref HtmlNoCachePolicy
+          ResponseHeadersPolicyId: !Ref GameIsolationHeaders
+        CacheBehaviors:
+          - PathPattern: 'b/*'
+            TargetOriginId: CloudflareAssets
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [GET, HEAD]
+            CachedMethods: [GET, HEAD]
+            CachePolicyId: !Ref GameAssetsCachePolicy
+            ResponseHeadersPolicyId: !Ref GameIsolationHeaders
+          - PathPattern: 'data/*'
+            TargetOriginId: CloudflareAssets
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [GET, HEAD]
+            CachedMethods: [GET, HEAD]
+            CachePolicyId: !Ref GameAssetsCachePolicy
+            ResponseHeadersPolicyId: !Ref GameIsolationHeaders
+          - PathPattern: '__chunks/*'
+            TargetOriginId: CloudflareAssets
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [GET, HEAD]
+            CachedMethods: [GET, HEAD]
+            CachePolicyId: !Ref GameAssetsCachePolicy
+            ResponseHeadersPolicyId: !Ref GameIsolationHeaders
+          - PathPattern: 'chunk-index.js'
+            TargetOriginId: CloudflareAssets
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [GET, HEAD]
+            CachedMethods: [GET, HEAD]
+            CachePolicyId: !Ref GameAssetsCachePolicy
+            ResponseHeadersPolicyId: !Ref GameIsolationHeaders
+          - PathPattern: 'chunk-fetch.js'
+            TargetOriginId: CloudflareAssets
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [GET, HEAD]
+            CachedMethods: [GET, HEAD]
+            CachePolicyId: !Ref GameAssetsCachePolicy
+            ResponseHeadersPolicyId: !Ref GameIsolationHeaders
+          - PathPattern: '__support*'
+            TargetOriginId: CloudflareAssets
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [GET, HEAD]
+            CachedMethods: [GET, HEAD]
+            CachePolicyId: !Ref GameAssetsCachePolicy
+            ResponseHeadersPolicyId: !Ref GameIsolationHeaders
+          - PathPattern: 'help*'
+            TargetOriginId: CloudflareAssets
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [GET, HEAD]
+            CachedMethods: [GET, HEAD]
+            CachePolicyId: !Ref GameAssetsCachePolicy
+            ResponseHeadersPolicyId: !Ref GameIsolationHeaders
+          - PathPattern: 'favicon.ico'
+            TargetOriginId: CloudflareAssets
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [GET, HEAD]
+            CachedMethods: [GET, HEAD]
+            CachePolicyId: !Ref GameAssetsCachePolicy
+            ResponseHeadersPolicyId: !Ref GameIsolationHeaders
+          - PathPattern: 'robots.txt'
+            TargetOriginId: CloudflareAssets
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: [GET, HEAD]
+            CachedMethods: [GET, HEAD]
+            CachePolicyId: !Ref GameAssetsCachePolicy
+            ResponseHeadersPolicyId: !Ref GameIsolationHeaders
+
+  StaticSiteBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref StaticSiteBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:GetObject
+            Resource: !Sub '${StaticSiteBucket.Arn}/*'
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub 'arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Distribution}'
+
+Outputs:
+  StaticBucketName:
+    Description: Upload aws-output/index.html to this private bucket.
+    Value: !Ref StaticSiteBucket
+  GameURL:
+    Description: CloudFront URL for the game.
+    Value: !Sub 'https://${Distribution.DomainName}/'
